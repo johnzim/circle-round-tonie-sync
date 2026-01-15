@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__tr33__tmux_set_pane_title",
+      "WebSearch",
+      "WebFetch(domain:tonie-api.readthedocs.io)",
+      "WebFetch(domain:wbur.supportingcast.fm)",
+      "Bash(curl:*)",
+      "Bash(git init:*)",
+      "Bash(git add:*)"
+    ]
+  }
+}
