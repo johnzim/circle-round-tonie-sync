@@ -129,45 +129,52 @@ def calculate_current_duration(tonie):
 
 
 def sync_episodes(dry_run=False, force=False):
-    """Main sync logic."""
+    """
+    Main sync logic.
+
+    Strategy: Keep the Tonie filled with the newest episodes that fit in 90 min.
+    - First run: Fill Tonie with newest episodes until full
+    - Future runs: If new episodes exist, clear and refill with newest 90 min
+    """
     state = load_state()
     if force:
-        log.info("Force flag set - clearing upload history")
-        state['uploaded_guids'] = []
+        log.info("Force flag set - clearing state")
+        state = {'uploaded_guids': [], 'newest_guid': None}
         save_state(state)
     episodes = fetch_episodes()
     log.info(f"Found {len(episodes)} episodes in feed")
-    new_episodes = [
-        ep for ep in episodes
-        if ep['guid'] not in state['uploaded_guids']
-    ]
-    if not new_episodes:
-        log.info("No new episodes to upload")
+    if not episodes:
+        log.info("No episodes in feed")
         return
-    log.info(f"Found {len(new_episodes)} new episodes")
+    newest_in_feed = episodes[0]['guid']
+    newest_seen = state.get('newest_guid')
+    if newest_seen == newest_in_feed:
+        log.info("No new episodes since last sync")
+        return
+    log.info(f"New content available, syncing...")
+    episodes_to_upload = []
+    total_duration = 0
+    for ep in episodes:
+        if total_duration + ep['duration_seconds'] <= MAX_DURATION_SECONDS:
+            episodes_to_upload.append(ep)
+            total_duration += ep['duration_seconds']
+        else:
+            break
+    log.info(f"Will upload {len(episodes_to_upload)} episodes ({int(total_duration // 60)}m total)")
     if dry_run:
-        for ep in new_episodes[:5]:
+        for ep in episodes_to_upload:
             mins = ep['duration_seconds'] // 60
             log.info(f"  Would upload: {ep['title']} ({mins}m)")
         return
     api = get_tonie_api()
     tonie = get_creative_tonie(api)
-    current_duration = calculate_current_duration(tonie)
-    log.info(f"Current Tonie duration: {int(current_duration // 60)}m {int(current_duration % 60)}s")
-    for ep in new_episodes:
-        needed_space = ep['duration_seconds']
-        available = MAX_DURATION_SECONDS - current_duration
-        while available < needed_space and tonie.chapters:
-            log.info(f"Need to clear Tonie to make space (need {needed_space}s, have {available}s available)")
-            api.clear_all_chapter_of_tonie(tonie)
-            tonie = get_creative_tonie(api)
-            current_duration = 0
-            available = MAX_DURATION_SECONDS
-            state['uploaded_guids'] = []
-            save_state(state)
-        if available < needed_space:
-            log.warning(f"Cannot fit episode {ep['title']} ({needed_space}s), skipping")
-            continue
+    if tonie.chapters:
+        log.info(f"Clearing existing {len(tonie.chapters)} chapters from Tonie")
+        api.clear_all_chapter_of_tonie(tonie)
+        tonie = get_creative_tonie(api)
+    state['uploaded_guids'] = []
+    current_duration = 0
+    for ep in episodes_to_upload:
         temp_path = None
         try:
             temp_path = download_episode(ep['url'], ep['title'])
@@ -175,14 +182,17 @@ def sync_episodes(dry_run=False, force=False):
             api.upload_file_to_tonie(tonie, temp_path, ep['title'])
             state['uploaded_guids'].append(ep['guid'])
             current_duration += ep['duration_seconds']
-            save_state(state)
             log.info(f"Uploaded successfully. Total duration now: {int(current_duration // 60)}m")
             tonie = get_creative_tonie(api)
         except Exception as e:
             log.error(f"Failed to upload {ep['title']}: {e}")
+            break
         finally:
             if temp_path and os.path.exists(temp_path):
                 os.remove(temp_path)
+    state['newest_guid'] = newest_in_feed
+    save_state(state)
+    log.info(f"Sync complete. {len(state['uploaded_guids'])} episodes on Tonie.")
 
 
 def clear_tonie():
