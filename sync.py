@@ -16,7 +16,7 @@ from pathlib import Path
 import feedparser
 import requests
 from dotenv import load_dotenv
-from tonie_api import TonieAPI
+from tonie_api.api import TonieAPI
 
 load_dotenv()
 logging.basicConfig(
@@ -32,7 +32,7 @@ MAX_DURATION_SECONDS = int(os.getenv('MAX_DURATION_MINUTES', 90)) * 60
 def load_state():
     if STATE_FILE.exists():
         return json.loads(STATE_FILE.read_text())
-    return {'uploaded_guids': [], 'chapters': []}
+    return {'uploaded_guids': []}
 
 
 def save_state(state):
@@ -51,17 +51,20 @@ def get_tonie_api():
 def list_tonies():
     """List all households and Creative Tonies to help find IDs."""
     api = get_tonie_api()
-    api.households_update()
     print("\n=== Your Tonies Setup ===\n")
-    for hid, household in api.households.items():
-        print(f"Household: {hid}")
-        household.creativetonies_update()
-        for tid, tonie in household.creativetonies.items():
-            print(f"  Creative Tonie: {tid}")
-            print(f"    Name: {tonie.name}")
-            total_secs = sum(c.seconds for c in tonie.chapters) if tonie.chapters else 0
-            print(f"    Current duration: {total_secs // 60}m {total_secs % 60}s")
-            print(f"    Chapters: {len(tonie.chapters) if tonie.chapters else 0}")
+    print("Households:")
+    for h in api.get_households():
+        print(f"  ID: {h.id}")
+        print(f"  Name: {h.name}")
+        print()
+    print("Creative Tonies:")
+    for t in api.get_all_creative_tonies():
+        total_secs = sum(c.seconds for c in t.chapters) if t.chapters else 0
+        print(f"  ID: {t.id}")
+        print(f"  Name: {t.name}")
+        print(f"  Household ID: {t.householdId}")
+        print(f"  Duration: {int(total_secs // 60)}m {int(total_secs % 60)}s")
+        print(f"  Chapters: {len(t.chapters) if t.chapters else 0}")
         print()
 
 
@@ -96,8 +99,7 @@ def download_episode(url, title):
     log.info(f"Downloading: {title}")
     response = requests.get(url, stream=True, timeout=300)
     response.raise_for_status()
-    suffix = '.mp3'
-    fd, path = tempfile.mkstemp(suffix=suffix)
+    fd, path = tempfile.mkstemp(suffix='.mp3')
     with os.fdopen(fd, 'wb') as f:
         for chunk in response.iter_content(chunk_size=8192):
             f.write(chunk)
@@ -107,22 +109,16 @@ def download_episode(url, title):
 
 def get_creative_tonie(api):
     """Get the configured Creative Tonie."""
-    household_id = os.getenv('TONIE_HOUSEHOLD_ID')
     creative_id = os.getenv('TONIE_CREATIVE_ID')
-    if not household_id or not creative_id:
-        log.error("TONIE_HOUSEHOLD_ID and TONIE_CREATIVE_ID must be set in .env")
-        log.error("Run 'python sync.py --list-tonies' to find your IDs")
+    if not creative_id:
+        log.error("TONIE_CREATIVE_ID must be set in .env")
+        log.error("Run 'uv run sync.py --list-tonies' to find your IDs")
         sys.exit(1)
-    api.households_update()
-    if household_id not in api.households:
-        log.error(f"Household {household_id} not found")
-        sys.exit(1)
-    household = api.households[household_id]
-    household.creativetonies_update()
-    if creative_id not in household.creativetonies:
-        log.error(f"Creative Tonie {creative_id} not found")
-        sys.exit(1)
-    return household.creativetonies[creative_id]
+    for t in api.get_all_creative_tonies():
+        if t.id == creative_id:
+            return t
+    log.error(f"Creative Tonie {creative_id} not found")
+    sys.exit(1)
 
 
 def calculate_current_duration(tonie):
@@ -157,21 +153,18 @@ def sync_episodes(dry_run=False, force=False):
     api = get_tonie_api()
     tonie = get_creative_tonie(api)
     current_duration = calculate_current_duration(tonie)
-    log.info(f"Current Tonie duration: {current_duration // 60}m {current_duration % 60}s")
+    log.info(f"Current Tonie duration: {int(current_duration // 60)}m {int(current_duration % 60)}s")
     for ep in new_episodes:
         needed_space = ep['duration_seconds']
         available = MAX_DURATION_SECONDS - current_duration
         while available < needed_space and tonie.chapters:
-            oldest = tonie.chapters[0]
-            log.info(f"Removing oldest chapter to make space: {oldest.title}")
-            tonie.remove_all_chapters()
+            log.info(f"Need to clear Tonie to make space (need {needed_space}s, have {available}s available)")
+            api.clear_all_chapter_of_tonie(tonie)
             tonie = get_creative_tonie(api)
-            current_duration = calculate_current_duration(tonie)
-            available = MAX_DURATION_SECONDS - current_duration
-            state['uploaded_guids'] = [
-                g for g in state['uploaded_guids']
-                if g != oldest.title
-            ]
+            current_duration = 0
+            available = MAX_DURATION_SECONDS
+            state['uploaded_guids'] = []
+            save_state(state)
         if available < needed_space:
             log.warning(f"Cannot fit episode {ep['title']} ({needed_space}s), skipping")
             continue
@@ -179,11 +172,12 @@ def sync_episodes(dry_run=False, force=False):
         try:
             temp_path = download_episode(ep['url'], ep['title'])
             log.info(f"Uploading: {ep['title']}")
-            tonie.upload(temp_path, ep['title'])
+            api.upload_file_to_tonie(tonie, temp_path, ep['title'])
             state['uploaded_guids'].append(ep['guid'])
             current_duration += ep['duration_seconds']
             save_state(state)
-            log.info(f"Uploaded successfully. Total duration now: {current_duration // 60}m")
+            log.info(f"Uploaded successfully. Total duration now: {int(current_duration // 60)}m")
+            tonie = get_creative_tonie(api)
         except Exception as e:
             log.error(f"Failed to upload {ep['title']}: {e}")
         finally:
@@ -196,7 +190,7 @@ def clear_tonie():
     api = get_tonie_api()
     tonie = get_creative_tonie(api)
     log.info(f"Clearing all chapters from {tonie.name}")
-    tonie.remove_all_chapters()
+    api.clear_all_chapter_of_tonie(tonie)
     state = load_state()
     state['uploaded_guids'] = []
     save_state(state)
