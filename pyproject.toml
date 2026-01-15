@@ -1,0 +1,11 @@
+[project]
+name = "tonies"
+version = "0.1.0"
+description = "Sync Circle Round podcast episodes to Creative Tonie"
+requires-python = ">=3.12"
+dependencies = [
+    "feedparser>=6.0.12",
+    "python-dotenv>=1.2.1",
+    "requests>=2.32.5",
+    "tonie-api>=0.1.2",
+]

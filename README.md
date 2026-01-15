@@ -6,7 +6,7 @@ Automatically downloads Circle Round podcast episodes and uploads them to a Crea
 
 1. **Install dependencies**
    ```bash
-   pip install -r requirements.txt
+   uv sync
    ```
 
 2. **Configure credentials**
@@ -19,7 +19,7 @@ Automatically downloads Circle Round podcast episodes and uploads them to a Crea
 
 3. **Find your Tonie IDs**
    ```bash
-   python sync.py --list-tonies
+   uv run sync.py --list-tonies
    ```
 
    Copy the Household ID and Creative Tonie ID into `.env`:
@@ -32,19 +32,19 @@ Automatically downloads Circle Round podcast episodes and uploads them to a Crea
 
 ```bash
 # Sync new episodes (auto-removes oldest when hitting 90min limit)
-python sync.py
+uv run sync.py
 
 # Preview what would be uploaded
-python sync.py --dry-run
+uv run sync.py --dry-run
 
 # Clear all episodes from the Tonie
-python sync.py --clear
+uv run sync.py --clear
 
 # Force re-sync (ignores upload history)
-python sync.py --force
+uv run sync.py --force
 
 # List your Tonies and current content
-python sync.py --list-tonies
+uv run sync.py --list-tonies
 ```
 
 ## Cron Setup (3x daily)
@@ -57,12 +57,7 @@ crontab -e
 
 Add:
 ```
-0 6,14,22 * * * cd /Users/jls/CodeBunk/tonies && /usr/bin/python3 sync.py >> /tmp/tonie-sync.log 2>&1
-```
-
-Or if using a virtualenv:
-```
-0 6,14,22 * * * cd /Users/jls/CodeBunk/tonies && /path/to/venv/bin/python sync.py >> /tmp/tonie-sync.log 2>&1
+0 6,14,22 * * * cd /Users/jls/CodeBunk/tonies && uv run sync.py >> /tmp/tonie-sync.log 2>&1
 ```
 
 ## How It Works

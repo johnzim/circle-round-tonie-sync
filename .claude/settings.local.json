@@ -7,7 +7,10 @@
       "WebFetch(domain:wbur.supportingcast.fm)",
       "Bash(curl:*)",
       "Bash(git init:*)",
-      "Bash(git add:*)"
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(uv init:*)",
+      "Bash(uv add:*)"
     ]
   }
 }
